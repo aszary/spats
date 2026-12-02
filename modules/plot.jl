@@ -3403,11 +3403,17 @@ zostało $n/$(count(.!empty))   S/N $(round(snrs[k], digits=1))",
         return (phase=ph, err=err, sig=sig, amp=amp, sigma=σ)
     end
 
-    "Off-pulse bins (as many as on-pulse) farthest from the pulse window, on the phase circle."
+    # inne okna z emisja (np. interpuls), ktorych NIE wolno brac jako szumu; puste = jak dotad
+    const OFF_EXCLUDE = Ref(Tuple{Int,Int}[])
+
+    "Off-pulse bins (as many as on-pulse) farthest from the pulse window, on the phase circle (without OFF_EXCLUDE[] windows)."
     function _far_offpulse(nb, bin_st, bin_end)
         c = (bin_st + bin_end) / 2
         dist(j) = min(abs(j - c), nb - abs(j - c))
         cand = setdiff(1:nb, max(1, bin_st - 20):min(nb, bin_end + 20))
+        for (a, b) in OFF_EXCLUDE[]
+            cand = setdiff(cand, max(1, a - 20):min(nb, b + 20))
+        end
         n = min(bin_end - bin_st + 1, length(cand))
         return sort(sort(cand, by=j -> -dist(j))[1:n])
     end
@@ -3821,7 +3827,18 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
     _lrfs_tracks.pdf, _sliding_lrfs.csv (window, strongest frequency), _lrfs_tracks.txt (slopes).
     """
     function sliding_lrfs(data, outdir, params; window=nothing, step=1, name_mod="pulsar", show_=false, nsig=3.0, style=:nasza,
-                          nulls=Int[], track_sign=nothing, lon_zero=:centre, npeaks=1)
+                          nulls=Int[], track_sign=nothing, lon_zero=:centre, npeaks=1, off_exclude=Tuple{Int,Int}[])
+        # off_exclude: inne okna z emisja (interpuls / glowny impuls) - poza szumem (inaczej szum = drugi impuls)
+        old = OFF_EXCLUDE[]; OFF_EXCLUDE[] = collect(Tuple{Int,Int}, off_exclude)
+        try
+            return _sliding_lrfs(data, outdir, params; window=window, step=step, name_mod=name_mod, show_=show_, nsig=nsig,
+                                 style=style, nulls=nulls, track_sign=track_sign, lon_zero=lon_zero, npeaks=npeaks)
+        finally
+            OFF_EXCLUDE[] = old
+        end
+    end
+
+    function _sliding_lrfs(data, outdir, params; window, step, name_mod, show_, nsig, style, nulls, track_sign, lon_zero, npeaks)
         # lon_zero = :centre (0° dlugosci w srodku okna on-pulse bin_st-bin_end) albo :peak (0° w szczycie profilu, jak
         # Basu & Mitra); faza przy fp zawsze liczona wzgledem szczytu profilu (tam sygnal najpewniejszy)
         # npeaks = 1: tylko najsilniejsza czestotliwosc; 2: jeszcze drugi szczyt widma (jak wczesniej)
@@ -3892,7 +3909,7 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
             rc("font", size=7); rc("axes", linewidth=0.5); rc("lines", linewidth=0.5)
             figure(figsize=(7.5, 7))
             subplots_adjust(left=0.08, bottom=0.08, right=0.97, top=0.9, wspace=0.0, hspace=0.0)
-            suptitle("$(name_mod): sliding LRFS, okno $window impulsów, krok $step" * (basu ? " (jak Basu & Mitra 2018)" : " (nasza wersja)"), fontsize=8)
+            suptitle("$(name_mod): sliding LRFS, window $window pulses, step $step" * (basu ? " (as Basu & Mitra 2018)" : ""), fontsize=8)
             ax0 = subplot2grid((5, 7), (0, 0), rowspan=4)
             # jak Basu & Mitra 2018 (Fig. 4): srednie LRFS w oknie (wiersz mapy obok), bez odejmowania tla,
             # max = 1; os od 1 (lewa) do minimum danych (przy mapie), podzialka u gory, niebieska linia
@@ -3928,9 +3945,9 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
                 end
             end
             tick_params(labelleft=false, labelbottom=false)
-            title(@sprintf("faza przy fp = %.4f (P3 = %.2f P)\n0 w szczycie profilu, rozwinięta", t1.fp, 1 / t1.fp), fontsize=6.5)
+            title(@sprintf("phase at fp = %.4f (P3 = %.2f P)\n0 at profile peak, unwrapped", t1.fp, 1 / t1.fp), fontsize=6.5)
             cax = axph.inset_axes([0.88, 0.62, 0.04, 0.33])
-            cb = colorbar(imu, cax=cax); cb.ax.tick_params(labelsize=5); cb.set_label("faza (°)", fontsize=5)
+            cb = colorbar(imu, cax=cax); cb.ax.tick_params(labelsize=5); cb.set_label("phase (°)", fontsize=5)
             subplot2grid((5, 7), (4, 1), colspan=3)
             # srednie widmo jak lewy panel LRFS: intensity (max = 1) vs frequency (1/P)
             plot(r.freq, avg ./ max(maximum(avg), eps()), c="grey")
@@ -3954,26 +3971,26 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
             # z nachylen okien psula sie od okien ze skokiem o 360° i od slabych skladowych (J1901: -86 zamiast ~0)
             tr = dc_track(Xdc, bst:bend, offdc, t.fp, t.window; hw=3 * t.fwhm / 2.355, step=max(1, t.window ÷ 4),
                           comps=t.comps, jref=t.jref, nsig=nsig, dlon=360 / nb)
-            cs = join([isfinite(tr.slopes[c]) ? @sprintf("skł.%d %.1f ± %.1f", c, sg * tr.slopes[c], tr.errs[c]) : "skł.$c -"
+            cs = join([isfinite(tr.slopes[c]) ? @sprintf("comp.%d %.1f ± %.1f", c, sg * tr.slopes[c], tr.errs[c]) : "comp.$c -"
                        for c in eachindex(tr.slopes)], ", ")
-            @sprintf("fp = %.4f (P3 = %.2f P), FWHM = %.4f, S = %.1f, okien z fazą %d z %d, nachylenie fazy w składowych: %s °/° (%s)",
+            @sprintf("fp = %.4f (P3 = %.2f P), FWHM = %.4f, S = %.1f, windows with phase %d of %d, phase slope in components: %s °/° (%s)",
                      t.fp, 1 / t.fp, t.fwhm, t.S, length(sl), length(t.starts), cs,
-                     sg < 0 ? "konwencja Basu & Mitra: + = dryf ku wcześniejszym długościom" : "nasza: + = dryf ku późniejszym długościom")
+                     sg < 0 ? "Basu & Mitra convention: + = drift to earlier longitudes" : "+ = drift to later longitudes")
         end
         ts = isnothing(t2) ? [t1] : [t1, t2]
         labs = [@sprintf("P3 = %.2f P", 1 / t.fp) for t in ts]
-        info = "params P3 = " * ((p3 isa Number && p3 > 0) ? @sprintf("%.2f", p3) : "brak") * " | " *
-               join(["szczyt $i: " * _info(t) for (i, t) in enumerate(ts)], " | ")
+        info = "params P3 = " * ((p3 isa Number && p3 > 0) ? @sprintf("%.2f", p3) : "none") * " | " *
+               join(["peak $i: " * _info(t) for (i, t) in enumerate(ts)], " | ")
         println("  ", info)
         basu && sliding_lrfs_tracks_plot_v2([t1; isnothing(t2) ? [] : [t2]], labs, prof, lon0,
                                             joinpath(outdir, "$(name_mod)_$(tag)_tracks.pdf"); sign=sg, lonlab=lonlab,
-                                            title_="$(name_mod): okno $window, krok $step (jak Basu & Mitra 2018, rys. 2)
+                                            title_="$(name_mod): window $window, step $step (as Basu & Mitra 2018, Fig. 2)
 " *
                                                    join([_info(t) for t in ts], "
 "))
         basu || sliding_lrfs_tracks_plot(ts, labs, prof, lon0, joinpath(outdir, "$(name_mod)_$(tag)_tracks.pdf"); sign=1,
                                  note="rising phase = drift to later longitudes; " * lonlab,
-                                 title_="PSR $(name_mod)   nfft=$window   Nperiod=$N" * (basu ? "" : "   (krok $step)"))
+                                 title_="PSR $(name_mod)   nfft=$window   Nperiod=$N" * (basu ? "" : "   (step $step)"))
         open(joinpath(outdir, "$(name_mod)_$(tag)_tracks.txt"), "w") do io
             println(io, info)
             println(io, sg < 0 ? "peak,window_start,slope_deg_per_deg_BasuMitra" : "peak,window_start,slope_deg_per_deg_ours")

@@ -197,13 +197,14 @@ function _sla_ip(p)
 end
 
 "Jeden sliding LRFS (nasza wersja krok 1 + tracks Basu & Mitra krok 50) dla okna bst:bend -> plik pdf."
-function _sla_plot(D, p, bst, bend, w, nul, od, tag, psr)
+function _sla_plot(D, p, bst, bend, w, nul, od, tag, psr; excl=Tuple{Int,Int}[])
     PL = SpaTs.Plot
     q = copy(p); q["bin_st"] = bst; q["bin_end"] = bend
     tag == "IP" && (q["p3"] = get(p, "IP_p3", nothing))       # P3 glownego impulsu nie narzucamy interpulsowi
     nm = "$(psr)_slrfs_$tag"          # nazwa pulsara w tytule wykresu
-    Base.invokelatest(PL.sliding_lrfs, D, od, q; window=w, step=1, name_mod=nm, style=:nasza, nulls=nul)
-    res = Base.invokelatest(PL.sliding_lrfs, D, od, q; window=w, step=50, name_mod=nm, style=:basu, track_sign=1)
+    Base.invokelatest(PL.sliding_lrfs, D, od, q; window=w, step=1, name_mod=nm, style=:nasza, nulls=nul, off_exclude=excl)
+    res = Base.invokelatest(PL.sliding_lrfs, D, od, q; window=w, step=50, name_mod=nm, style=:basu, track_sign=1,
+                            off_exclude=excl)
     ex = filter(isfile, [joinpath(od, "$(nm)_v1_nasza_sliding.pdf"), joinpath(od, "$(nm)_v2_basu_mitra_tracks.pdf")])
     fo = joinpath(od, "$(nm).pdf")
     if length(ex) > 1 && Sys.which("pdfunite") !== nothing
@@ -244,11 +245,11 @@ function _sla_one(psr, dir, outdir; to_dir=true)
     nul = Int[]
     for (a, b) in SpaTs.Data.zaps_to_ranges(SpaTs.Data.zaps_null_of(p)); append!(nul, a:b); end
     od = joinpath(outdir, psr); mkpath(od)
-    fm, im = _sla_plot(D, p, bst, bend, w, nul, od, "MP", psr)
+    fm, im = _sla_plot(D, p, bst, bend, w, nul, od, "MP", psr; excl=ip === nothing ? Tuple{Int,Int}[] : [ip])
     info = "$psr  N=$N  okno=$w$note  nulli: $(length(nul))  MP: $im"
     files = [fm]
     if ip !== nothing
-        fi, ii = _sla_plot(D, p, ip[1], ip[2], w, nul, od, "IP", psr)
+        fi, ii = _sla_plot(D, p, ip[1], ip[2], w, nul, od, "IP", psr; excl=[(bst, bend)])
         info *= "  |  IP $(ip[1])-$(ip[2]): $ii"
         push!(files, fi)
     end
