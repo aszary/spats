@@ -197,11 +197,11 @@ function _sla_ip(p)
 end
 
 "Jeden sliding LRFS (nasza wersja krok 1 + tracks Basu & Mitra krok 50) dla okna bst:bend -> plik pdf."
-function _sla_plot(D, p, bst, bend, w, nul, od, tag)
+function _sla_plot(D, p, bst, bend, w, nul, od, tag, psr)
     PL = SpaTs.Plot
     q = copy(p); q["bin_st"] = bst; q["bin_end"] = bend
     tag == "IP" && (q["p3"] = get(p, "IP_p3", nothing))       # P3 glownego impulsu nie narzucamy interpulsowi
-    nm = "pulsar_slrfs_$tag"
+    nm = "$(psr)_slrfs_$tag"          # nazwa pulsara w tytule wykresu
     Base.invokelatest(PL.sliding_lrfs, D, od, q; window=w, step=1, name_mod=nm, style=:nasza, nulls=nul)
     res = Base.invokelatest(PL.sliding_lrfs, D, od, q; window=w, step=50, name_mod=nm, style=:basu, track_sign=1)
     ex = filter(isfile, [joinpath(od, "$(nm)_v1_nasza_sliding.pdf"), joinpath(od, "$(nm)_v2_basu_mitra_tracks.pdf")])
@@ -238,16 +238,16 @@ function _sla_one(psr, dir, outdir; to_dir=true)
     nul = Int[]
     for (a, b) in SpaTs.Data.zaps_to_ranges(SpaTs.Data.zaps_null_of(p)); append!(nul, a:b); end
     od = joinpath(outdir, psr); mkpath(od)
-    fm, im = _sla_plot(D, p, bst, bend, w, nul, od, "MP")
+    fm, im = _sla_plot(D, p, bst, bend, w, nul, od, "MP", psr)
     info = "$psr  N=$N  okno=$w  nulli: $(length(nul))  MP: $im"
     files = [fm]
     if ip !== nothing
-        fi, ii = _sla_plot(D, p, ip[1], ip[2], w, nul, od, "IP")
+        fi, ii = _sla_plot(D, p, ip[1], ip[2], w, nul, od, "IP", psr)
         info *= "  |  IP $(ip[1])-$(ip[2]): $ii"
         push!(files, fi)
     end
     # do katalogu pulsara (np. ~/data/OUTPUT/pazur/<psr>/) kopiujemy TYLKO gotowe pdf - nic innego nie ruszamy
-    to_dir && foreach(f -> isfile(f) && cp(f, joinpath(dir, psr, basename(f)); force=true), files)
+    to_dir && foreach(f -> isfile(f) && cp(f, joinpath(dir, psr, replace(basename(f), psr => "pulsar")); force=true), files)
     return ("ok,$N,$w,$(length(nul)),$(ip === nothing ? "" : "IP $(ip[1])-$(ip[2])")", info)
 end
 
@@ -307,7 +307,7 @@ function sliding_lrfs_all(; dir="/home/psr/data/OUTPUT/pazur/", outdir=SLA_DIR, 
     for r in rows
         st(r) == "ok" || continue
         ps = split(r, ",")[1]
-        append!(pdfs, [joinpath(outdir, ps, "pulsar_slrfs_$t.pdf") for t in ("MP", "IP")])
+        append!(pdfs, [joinpath(outdir, ps, "$(ps)_slrfs_$t.pdf") for t in ("MP", "IP")])
     end
     pdfs = filter(isfile, pdfs)
     if !isempty(pdfs) && Sys.which("pdfunite") !== nothing
