@@ -3756,7 +3756,7 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
         figure(figsize=(4.5, 7))
         subplots_adjust(left=0.16, bottom=0.07, right=0.97, top=0.92, hspace=0.0)
         suptitle(title_, fontsize=6.5)
-        for (panel, key, lab) in ((0, :amp, "amplitude at fp (× rms)"), (2, :phase, "phase at fp (°), 0 at profile peak"))
+        for (panel, key, lab) in ((0, :amp, "amplitude at fp (× rms)"), (2, :phase, "phase at fp (°)"))
             subplot2grid((5, 1), (panel, 0), rowspan=2)
             mall = Float64[]
             for (i, t) in enumerate(ts)
@@ -3944,7 +3944,7 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
                 end
             end
             tick_params(labelleft=false, labelbottom=false)
-            title(@sprintf("phase at fp = %.4f (P3 = %.2f P), 0 at profile peak", t1.fp, 1 / t1.fp), fontsize=6.5)
+            title(@sprintf("phase at fp = %.4f (P3 = %.2f P)", t1.fp, 1 / t1.fp), fontsize=6.5)
             cax = axph.inset_axes([0.88, 0.62, 0.04, 0.33])
             cb = colorbar(imu, cax=cax); cb.ax.tick_params(labelsize=5); cb.set_label("phase (°)", fontsize=5)
             subplot2grid((5, 7), (4, 1), colspan=3)
