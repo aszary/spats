@@ -1482,7 +1482,7 @@ data = Data.load_ascii(txt_file)
          #update_onpulse_all(vpmout)
         #
         # 3. Uruchomienie LRFS z dlugoscia FFT pobrana z zaktualizowanego params.json:
-         lrfs_params(vpmout*"J0034-0721"; show_=true)
+         lrfs_params(vpmout*"J1932+1059"; show_=true)
         # ----------------------------------------------------------------------
     end
 
