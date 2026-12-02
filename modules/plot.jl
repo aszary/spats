@@ -603,7 +603,7 @@ module Plot
     end
 
 
-    function lrfs_obsolete(data, outdir; start=1, number=nothing, cmap="viridis", bin_st=nothing, bin_end=nothing, darkness=0.5, name_mod="0", change_fftphase=true, show_=false, nfft=nothing, manual_nfft=nothing)
+    function lrfs_obsolete(data, outdir; start=1, number=nothing, cmap="viridis", bin_st=nothing, bin_end=nothing, darkness=0.5, name_mod="0", change_fftphase=true, show_=false, nfft=nothing, manual_nfft=nothing, p3=nothing)
 
         num, bins = size(data)
         if number == nothing
@@ -632,12 +632,19 @@ module Plot
         end
         fre = freq[2:end]
 
-        # Single dominant peak detection in frequency spectrum (1/P)
-        detected_peaks_rel = Tools.find_frequency_peaks(inten, fre; min_prominence=0.04, min_snr=2.5, max_peaks=1)
-        detected_peaks = detected_peaks_rel .+ 1 # back to 1-based index in `freq` / `intensity`
-        peak = detected_peaks[1]
-
-        println("\tPeak freq: $(freq[peak]), P3 = $(freq[peak] > 0 ? 1.0 / freq[peak] : Inf)")
+        # Peak detection in frequency spectrum (1/P): use provided p3 (> 1.0) if available, otherwise auto-detect
+        peak = if !isnothing(p3) && Float64(p3) > 1.0 && !isempty(fre)
+            f_target = 1.0 / Float64(p3)
+            pk = argmin(abs.(fre .- f_target)) + 1
+            println("\tUsing P3 = $(Float64(p3)) (target freq = $f_target) -> Peak freq: $(freq[pk]), bin P3 = $(freq[pk] > 0 ? 1.0 / freq[pk] : Inf)")
+            pk
+        else
+            detected_peaks_rel = Tools.find_frequency_peaks(inten, fre; min_prominence=0.04, min_snr=2.5, max_peaks=1)
+            detected_peaks = detected_peaks_rel .+ 1 # back to 1-based index in `freq` / `intensity`
+            pk = detected_peaks[1]
+            println("\tPeak freq: $(freq[pk]), P3 = $(freq[pk] > 0 ? 1.0 / freq[pk] : Inf)")
+            pk
+        end
 
         # Gaussian fit for dominant peak
         pars = Float64[]

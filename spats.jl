@@ -1172,26 +1172,34 @@ data = Data.load_ascii(txt_file)
     end
 
     """
+        _parse_param_float(p::AbstractDict, key::AbstractString) -> Union{Float64, Nothing}
+
+    Safely extracts a floating-point parameter from a parsed `params.json` dictionary,
+    returning `nothing` if the key is missing, `nothing`, `missing`, or empty.
+    """
+    function _parse_param_float(p::AbstractDict, key::AbstractString)
+        haskey(p, key) || return nothing
+        val = p[key]
+        (isnothing(val) || ismissing(val)) && return nothing
+        if val isa Real
+            return Float64(val)
+        elseif val isa AbstractString
+            s = strip(val)
+            isempty(s) && return nothing
+            return tryparse(Float64, replace(s, "," => "."))
+        end
+        return nothing
+    end
+
+    """
         _parse_param_int(p::AbstractDict, key::AbstractString) -> Union{Int, Nothing}
 
     Safely extracts an integer parameter from a parsed `params.json` dictionary,
     returning `nothing` if the key is missing, `nothing`, `missing`, or empty.
     """
     function _parse_param_int(p::AbstractDict, key::AbstractString)
-        haskey(p, key) || return nothing
-        val = p[key]
-        (isnothing(val) || ismissing(val)) && return nothing
-        if val isa Integer
-            return Int(val)
-        elseif val isa Real
-            return round(Int, val)
-        elseif val isa AbstractString
-            s = strip(val)
-            isempty(s) && return nothing
-            v = tryparse(Float64, replace(s, "," => "."))
-            return isnothing(v) ? nothing : round(Int, v)
-        end
-        return nothing
+        v = _parse_param_float(p, key)
+        return isnothing(v) ? nothing : round(Int, v)
     end
 
     """
@@ -1227,9 +1235,11 @@ data = Data.load_ascii(txt_file)
         lrfs_params(outdir; start=1, number=nothing, darkness=0.3, show_=true)
 
     Alternative LRFS function that strictly takes the FFT length (`fft` or `nfft`)
-    from `params.json` (defaulting to 256 if unspecified) and generates LRFS plots
-    for both the main pulse (`bin_st`, `bin_end`) and interpulse (`IP_start`, `IP_end`)
-    when present in `params.json`.
+    and `p3` (when `> 1.0`, otherwise falling back to automatic peak detection)
+    from `params.json` (defaulting `nfft` to 256 if unspecified), and generates
+    LRFS plots for both the main pulse (`bin_st`, `bin_end`) and interpulse
+    (`IP_start`, `IP_end`) when present in `params.json`, applying zaps from
+    both `zaps` and `zaps2_rfi`.
     """
     function lrfs_params(outdir; start=1, number=nothing, darkness=0.3, show_=true)
         txt_file = ensure_debase_file(outdir)
@@ -1253,16 +1263,19 @@ data = Data.load_ascii(txt_file)
             nfft_val = 256
         end
 
+        p3_raw = _parse_param_float(p, "p3")
+        p3_val = (!isnothing(p3_raw) && p3_raw > 1.0) ? p3_raw : nothing
+
         results = Dict{String, Any}()
         for w in windows
-            println(">>> Running lrfs_params ($(w.label): bins $(w.bin_st):$(w.bin_end)) for $psr_name with Nfft=$nfft_val from params.json <<<")
+            println(">>> Running lrfs_params ($(w.label): bins $(w.bin_st):$(w.bin_end)) for $psr_name with Nfft=$nfft_val, p3=$(something(p3_val, "auto")) from params.json <<<")
             results[w.label] = Plot.lrfs_obsolete(
                 data, outdir;
                 start=start, number=number,
                 bin_st=w.bin_st, bin_end=w.bin_end,
                 darkness=darkness,
                 name_mod="$(psr_name)_$(w.label)_Nfft$(nfft_val)",
-                manual_nfft=nfft_val, show_=show_,
+                manual_nfft=nfft_val, p3=p3_val, show_=show_,
             )
         end
         return results
