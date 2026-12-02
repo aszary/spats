@@ -603,7 +603,42 @@ module Plot
     end
 
 
-    function lrfs_obsolete(data, outdir; start=1, number=nothing, cmap="viridis", bin_st=nothing, bin_end=nothing, darkness=0.5, name_mod="0", change_fftphase=true, show_=false, nfft=nothing, manual_nfft=nothing, p3=nothing, out_file=nothing)
+    """
+        open_pdf_pages(path::AbstractString)
+
+    Opens a multi-page Matplotlib `PdfPages` writer at `path`.
+    """
+    function open_pdf_pages(path::AbstractString)
+        mkpath(dirname(abspath(path)))
+        pdf_backend = pyimport("matplotlib.backends.backend_pdf")
+        return pdf_backend.PdfPages(path)
+    end
+
+    """
+        close_pdf_pages(pdf_pages)
+
+    Closes an open Matplotlib `PdfPages` writer if non-nothing.
+    """
+    function close_pdf_pages(pdf_pages)
+        isnothing(pdf_pages) && return nothing
+        pdf_pages.close()
+        return nothing
+    end
+
+    """
+        close_figures()
+
+    Closes all open PyPlot figures safely.
+    """
+    function close_figures()
+        try
+            PyPlot.close("all")
+        catch
+        end
+        return nothing
+    end
+
+    function lrfs_obsolete(data, outdir; start=1, number=nothing, cmap="viridis", bin_st=nothing, bin_end=nothing, darkness=0.5, name_mod="0", change_fftphase=true, show_=false, nfft=nothing, manual_nfft=nothing, p3=nothing, out_file=nothing, pdf_pages=nothing, page_title=nothing)
 
         num, bins = size(data)
         if number == nothing
@@ -684,7 +719,7 @@ module Plot
         rc("axes", linewidth=0.5)
         rc("lines", linewidth=0.5)
 
-        figure(figsize=(3.14961, 4.33071))  # 8cm x 11cm
+        fig = figure(figsize=(3.14961, 4.33071))  # 8cm x 11cm
         subplots_adjust(left=0.17, bottom=0.08, right=0.90, top=0.92, wspace=0., hspace=0.)
 
         # TOP PANEL: Single peak FFT Phase
@@ -740,12 +775,19 @@ module Plot
             println(pdf_path)
             savefig(pdf_path)
         end
+        if !isnothing(pdf_pages)
+            if !isnothing(page_title) && !isempty(strip(string(page_title)))
+                fig.subplots_adjust(top=0.84)
+                fig.suptitle(string(page_title); fontsize=9, fontweight="bold", y=0.98)
+            end
+            pdf_pages.savefig(fig)
+        end
         if show_ == true
             show()
             println("Press Enter to close the figure.")
             readline(stdin; keep=false)
         end
-        close()
+        close(fig)
     end
 
 
