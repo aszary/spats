@@ -1274,7 +1274,8 @@ data = Data.load_ascii(txt_file)
                 start=start, number=number,
                 bin_st=w.bin_st, bin_end=w.bin_end,
                 darkness=darkness,
-                name_mod="$(psr_name)_$(w.label)_Nfft$(nfft_val)",
+                name_mod="pulsar_lrfs_$(w.label)",
+                out_file="pulsar_lrfs_$(w.label).pdf",
                 manual_nfft=nfft_val, p3=p3_val, show_=show_,
             )
         end

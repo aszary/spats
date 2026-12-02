@@ -603,7 +603,7 @@ module Plot
     end
 
 
-    function lrfs_obsolete(data, outdir; start=1, number=nothing, cmap="viridis", bin_st=nothing, bin_end=nothing, darkness=0.5, name_mod="0", change_fftphase=true, show_=false, nfft=nothing, manual_nfft=nothing, p3=nothing)
+    function lrfs_obsolete(data, outdir; start=1, number=nothing, cmap="viridis", bin_st=nothing, bin_end=nothing, darkness=0.5, name_mod="0", change_fftphase=true, show_=false, nfft=nothing, manual_nfft=nothing, p3=nothing, out_file=nothing)
 
         num, bins = size(data)
         if number == nothing
@@ -731,9 +731,15 @@ module Plot
         xlim(longitude[1], longitude[end])
         xlabel("longitude \$(^\\circ)\$")
         #tick_params(labeltop=false, labelbottom=true)
-        println("$outdir/$(name_mod)_lrfs_obsolete.pdf")
-        savefig("$outdir/$(name_mod)_lrfs_obsolete.pdf")
-        savefig("$outdir/$(name_mod)_lrf_obsolete.svg")
+        if isnothing(out_file)
+            println("$outdir/$(name_mod)_lrfs_obsolete.pdf")
+            savefig("$outdir/$(name_mod)_lrfs_obsolete.pdf")
+            savefig("$outdir/$(name_mod)_lrf_obsolete.svg")
+        else
+            pdf_path = joinpath(outdir, out_file)
+            println(pdf_path)
+            savefig(pdf_path)
+        end
         if show_ == true
             show()
             println("Press Enter to close the figure.")
