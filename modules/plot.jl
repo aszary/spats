@@ -3796,6 +3796,18 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
         return freq[cand[argmax(spec[cand])]]
     end
 
+    "Dlugosc okna sliding LRFS: `window` jesli podane, inaczej params[\"fft\"], potem params[\"nfft\"], na koncu 256."
+    function sl_window(p, window=nothing)
+        window !== nothing && return Int(window)
+        for k in ("fft", "nfft")
+            v = get(p, k, nothing)
+            v === nothing && continue
+            v isa AbstractString && (v = tryparse(Int, strip(v)); v === nothing && continue)
+            v > 0 && return Int(v)
+        end
+        return 256
+    end
+
     """
         sliding_lrfs(data, outdir, params; window=nothing, step=1, name_mod="pulsar", show_=false)
 
@@ -3819,8 +3831,8 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
         p = params
         bst, bend = Int(p["bin_st"]), Int(p["bin_end"])
         N, nb = size(data)
-        # dlugosc okna (fft) z params["nfft"], domyslnie 256; window=... nadpisuje
-        window = min(something(window, Int(something(get(p, "nfft", nothing), 256))), N)
+        # dlugosc okna z params["fft"] (albo "nfft"), domyslnie 256; window=... nadpisuje
+        window = min(sl_window(p, window), N)
         p3 = get(p, "p3", nothing)
         r = sliding_lrfs_compute(data, bst, bend; window=window, step=step)
         t1 = sliding_lrfs_tracks(data, bst, bend; window=window, step=step, nsig=nsig, p3=p3, per_bin=basu, common_unwrap=!basu)

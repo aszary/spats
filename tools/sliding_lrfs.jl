@@ -44,7 +44,7 @@ function sliding_lrfs_run(psrs=SL_PSRS; window=nothing, step=1, basu_step=50, ou
             D, p = Base.invokelatest(_sl_data, psr)
             od = joinpath(outdir, psr); mkpath(od)
             N = size(D, 1)
-            w = something(window, Int(something(get(p, "nfft", nothing), 256)))   # okno = params["nfft"]
+            w = PL.sl_window(p, window)   # okno = params["fft"]
             bst, bend = Int(p["bin_st"]), Int(p["bin_end"])
             push!(summary, "$psr  N=$N  P3 (params) = $(get(p, "p3", "brak"))")
             # ---------- V1: nasza wersja - LRFS z poprawionym panelem fazy + sliding LRFS (krok 1)
@@ -137,7 +137,7 @@ function sliding_lrfs_final(psrs=SL_PSRS; window=nothing, outdir=SL_DIR)
             D, p = Base.invokelatest(_sl_data, psr)
             od = joinpath(outdir, psr); mkpath(od)
             N = size(D, 1)
-            w = something(window, Int(something(get(p, "nfft", nothing), 256)))   # okno = params["nfft"]
+            w = PL.sl_window(p, window)   # okno = params["fft"]
             N > w || (push!(summary, "$psr  N=$N  za mało impulsów na okno $w"); continue)
             nul = Int[]
             for (a, b) in SpaTs.Data.zaps_to_ranges(SpaTs.Data.zaps_null_of(p)); append!(nul, a:b); end
@@ -167,4 +167,99 @@ function sliding_lrfs_final(psrs=SL_PSRS; window=nothing, outdir=SL_DIR)
     if !isempty(pdfs) && Sys.which("pdfunite") !== nothing
         run(`pdfunite $pdfs $all_`); println("\nWszystko w jednym pliku: $all_")
     end
+end
+
+# ---------------------------------------------------------------------------------------------------------
+# Sliding LRFS dla WSZYSTKICH pulsarow z katalogu z params.json (np. ~/data/OUTPUT/pazur/).
+#   cd("/home/psr/software/spats"); ENV["SPATS_NO_MAIN"]="1"; include("spats.jl"); include("tools/sliding_lrfs.jl")
+#   sliding_lrfs_all()                      # wszystkie, 16 procesow, wznawialne (gotowe pulsary pomija)
+#   sliding_lrfs_all(only=["J1355-5153"])   # tylko wybrane, w tym procesie
+# Okno = params["fft"] (albo "nfft", inaczej 256). Dane: surowe impulsy, wyciete tylko RFI (zaps2_rfi) i kanaly
+# (zap_chans16); nulle zostaja i sa zaznaczone (zaps2_null). Na pulsar 2 strony jak sliding_lrfs_final:
+# nasza wersja (krok 1) + tracks jak Basu & Mitra (krok 50).
+# Wynik: <outdir>/<psr>/<psr>_final.pdf, wszystko: <outdir>/wszystkie.pdf, lista: <outdir>/podsumowanie.csv,
+# opis cech (P3, nachylenia): <outdir>/info.txt
+# ---------------------------------------------------------------------------------------------------------
+SLA_DIR = F6_ROOT * "sliding_lrfs_all/"
+
+function _sla_one(psr, dir, outdir)
+    PL = SpaTs.Plot
+    p = SpaTs.Tools.read_params(joinpath(dir, psr, "params.json"))
+    (get(p, "bin_st", nothing) === nothing || get(p, "bin_end", nothing) === nothing) && return ("brak_okna,,,", "")
+    isdir(joinpath(F6_DATA, psr)) || return ("brak_danych,,,", "")
+    D = Float64.(_f6_load(psr, p))
+    for (a, b) in SpaTs.Data.zaps_to_ranges(SpaTs.Data.zaps_rfi_of(p))
+        D[max(1, a + 1):min(size(D, 1), b + 1), :] .= 0.0
+    end
+    N = size(D, 1)
+    w = PL.sl_window(p)
+    N > w || return ("za_malo_impulsow,$N,$w,", "")
+    nul = Int[]
+    for (a, b) in SpaTs.Data.zaps_to_ranges(SpaTs.Data.zaps_null_of(p)); append!(nul, a:b); end
+    od = joinpath(outdir, psr); mkpath(od)
+    Base.invokelatest(PL.sliding_lrfs, D, od, p; window=w, step=1, name_mod=psr, style=:nasza, nulls=nul)
+    res = Base.invokelatest(PL.sliding_lrfs, D, od, p; window=w, step=50, name_mod=psr, style=:basu, track_sign=1)
+    ex = filter(isfile, [joinpath(od, "$(psr)_v1_nasza_sliding.pdf"), joinpath(od, "$(psr)_v2_basu_mitra_tracks.pdf")])
+    !isempty(ex) && Sys.which("pdfunite") !== nothing && run(`pdfunite $ex $(joinpath(od, "$(psr)_final.pdf"))`)
+    return ("ok,$N,$w,$(length(nul))", "$psr  N=$N  okno=$w  nulli: $(length(nul))  " * replace(res.info, "\n" => " "))
+end
+
+function _sla_part(dir, outdir, k, n; only=nothing)
+    mkpath(outdir)
+    f = joinpath(outdir, "part_$k.csv"); fi = joinpath(outdir, "info_$k.txt")
+    done = isfile(f) ? Set(split(l, ",")[1] for l in Iterators.drop(eachline(f), 1)) : Set{String}()
+    isfile(f) || open(io -> println(io, "pulsar,status,N,okno,nulle"), f, "w")
+    psrs = only === nothing ? sort(filter(d -> isfile(joinpath(dir, d, "params.json")), readdir(dir)))[k:n:end] : only
+    for psr in filter(!in(done), psrs)
+        t0 = time()
+        st, info = try
+            _sla_one(psr, dir, outdir)
+        catch e
+            e isa InterruptException && rethrow()
+            ("blad,,," * replace(first(sprint(showerror, e), 120), "," => ";" , "\n" => " "), "")
+        end
+        open(io -> println(io, "$psr,$st"), f, "a")
+        isempty(info) || open(io -> println(io, info), fi, "a")
+        @printf("[%s] %-12s %s (%.0f s)\n", Libc.strftime("%H:%M", time()), psr, st, time() - t0); flush(stdout)
+        GC.gc()
+    end
+end
+
+"""
+    sliding_lrfs_all(; dir="/home/psr/data/OUTPUT/pazur/", outdir=SLA_DIR, n=16, only=nothing, redo=false)
+
+Sliding LRFS dla wszystkich pulsarow z `dir` (okno = params["fft"]). Rownolegle `n` procesow, wznawialne:
+pulsary juz zapisane w part_*.csv sa pomijane (`redo=true` liczy wszystko od nowa).
+"""
+function sliding_lrfs_all(; dir="/home/psr/data/OUTPUT/pazur/", outdir=SLA_DIR, n=16, only=nothing, redo=false)
+    endswith(dir, "/") || (dir *= "/"); endswith(outdir, "/") || (outdir *= "/")
+    mkpath(outdir)
+    redo && foreach(f -> occursin(r"^(part|info)_\d+\.(csv|txt)$", basename(f)) && rm(f), readdir(outdir; join=true))
+    if only !== nothing
+        _sla_part(dir, outdir, 0, 1; only=only)
+    else
+        isdefined(Main, :_run_parallel) || Base.include(Main, "modules/zap_verify.jl")
+        np = count(d -> isfile(joinpath(dir, d, "params.json")), readdir(dir))
+        println("Sliding LRFS: $np pulsarów z $dir (okno = params[\"fft\"]) -> $outdir, $n procesów")
+        codes = [F7_PRE * "include(\"tools/sliding_lrfs.jl\"); Base.invokelatest(_sla_part, \"$dir\", \"$outdir\", $k, $n)" for k in 1:n]
+        Base.invokelatest(Main._run_parallel, codes, outdir * "logs", "sla"; every=120)
+    end
+    rows = String[]; info = String[]
+    for f in readdir(outdir; join=true)
+        occursin(r"^part_\d+\.csv$", basename(f)) && append!(rows, collect(Iterators.drop(eachline(f), 1)))
+        occursin(r"^info_\d+\.txt$", basename(f)) && append!(info, readlines(f))
+    end
+    sort!(rows); sort!(info)
+    write(outdir * "podsumowanie.csv", "pulsar,status,N,okno,nulle\n" * join(rows, "\n") * "\n")
+    write(outdir * "info.txt", join(info, "\n") * "\n")
+    st(r) = split(r, ",")[2]
+    println("\nGotowe: ok $(count(r -> st(r) == "ok", rows)), za mało impulsów $(count(r -> st(r) == "za_malo_impulsow", rows)), " *
+            "brak okna $(count(r -> st(r) == "brak_okna", rows)), brak danych $(count(r -> st(r) == "brak_danych", rows)), " *
+            "błędy $(count(r -> st(r) == "blad", rows)) z $(length(rows))")
+    pdfs = [joinpath(outdir, split(r, ",")[1], split(r, ",")[1] * "_final.pdf") for r in rows if st(r) == "ok"]
+    pdfs = filter(isfile, pdfs)
+    if !isempty(pdfs) && Sys.which("pdfunite") !== nothing
+        run(`pdfunite $pdfs $(outdir * "wszystkie.pdf")`); println("Wszystko w jednym pliku: $(outdir)wszystkie.pdf")
+    end
+    println("Lista: $(outdir)podsumowanie.csv   cechy: $(outdir)info.txt")
 end

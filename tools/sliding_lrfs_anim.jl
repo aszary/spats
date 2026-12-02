@@ -64,7 +64,7 @@ function _anim_prepare(D, p; window=nothing, step=8, nsig=3.0, thr=5.0, fixed=tr
     N, nb = size(D)
     bst, bend = Int(p["bin_st"]), Int(p["bin_end"])
     X, good = PL._demeaned(D)
-    window = min(something(window, Int(something(get(p, "nfft", nothing), 256))), N)   # okno = params["nfft"]
+    window = min(PL.sl_window(p, window), N)   # okno = params["fft"]
     on = bst:bend; off = PL._far_offpulse(nb, bst, bend)
     nf = window ÷ 2
     freq = collect(1:nf) ./ window
