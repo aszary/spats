@@ -234,12 +234,18 @@ function _sla_one(psr, dir, outdir; to_dir=true)
         D[max(1, a + 1):min(N, b + 1), :] .= 0.0
     end
     w = SpaTs.Plot.sl_window(p)
-    N > w || return ("za_malo_impulsow,$N,$w,,$(ip === nothing ? "" : "IP")", "")
+    note = ""
+    if N <= w
+        # za malo impulsow na okno fft: bierzemy najwieksza potege 2 mniejsza od N (params.json bez zmian)
+        w0 = w; w = prevpow(2, N - 1)
+        w < 32 && return ("za_malo_impulsow,$N,$w0,,$(ip === nothing ? "" : "IP")", "")
+        note = " (okno zmniejszone z $w0: N=$N)"
+    end
     nul = Int[]
     for (a, b) in SpaTs.Data.zaps_to_ranges(SpaTs.Data.zaps_null_of(p)); append!(nul, a:b); end
     od = joinpath(outdir, psr); mkpath(od)
     fm, im = _sla_plot(D, p, bst, bend, w, nul, od, "MP", psr)
-    info = "$psr  N=$N  okno=$w  nulli: $(length(nul))  MP: $im"
+    info = "$psr  N=$N  okno=$w$note  nulli: $(length(nul))  MP: $im"
     files = [fm]
     if ip !== nothing
         fi, ii = _sla_plot(D, p, ip[1], ip[2], w, nul, od, "IP", psr)
@@ -248,7 +254,7 @@ function _sla_one(psr, dir, outdir; to_dir=true)
     end
     # do katalogu pulsara (np. ~/data/OUTPUT/pazur/<psr>/) kopiujemy TYLKO gotowe pdf - nic innego nie ruszamy
     to_dir && foreach(f -> isfile(f) && cp(f, joinpath(dir, psr, replace(basename(f), psr => "pulsar")); force=true), files)
-    return ("ok,$N,$w,$(length(nul)),$(ip === nothing ? "" : "IP $(ip[1])-$(ip[2])")", info)
+    return ("ok,$N,$w,$(length(nul)),$(ip === nothing ? "" : "IP $(ip[1])-$(ip[2])")$(isempty(note) ? "" : " okno zmniejszone")", info)
 end
 
 function _sla_part(dir, outdir, k, n; only=nothing, to_dir=true)
