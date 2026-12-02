@@ -3742,7 +3742,8 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
 
     # V2 tracks tak jak w wersji 8b46134 (zaakceptowany wyglad): male, blade punkty wszystkich okien, srednie czarne/
     # granatowe, opisy osi i tytul z liczbami, konwencja Basu & Mitra.
-    function sliding_lrfs_tracks_plot_v2(ts, labels, prof, lon, outfile; title_="", maxpts=3000, sign=-1)
+    function sliding_lrfs_tracks_plot_v2(ts, labels, prof, lon, outfile; title_="", maxpts=3000, sign=-1,
+                                         lonlab="longitude (°), 0 = profile peak")
         # sign = -1: konwencja Basu & Mitra (rosnaca faza = dryf ku wczesniejszym dlugosciom); +1: nasza
         cols = ["darkorange", "royalblue", "darkgreen"]; mcols = ["#a34700", "navy", "olive"]     # pomaranczowy / niebieski - lepiej sie rozdzielaja
         rc("font", size=7); rc("axes", linewidth=0.5)
@@ -3780,7 +3781,7 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
             panel == 0 && length(ts) > 1 && legend(fontsize=6, markerscale=2)
         end
         subplot2grid((5, 1), (4, 0))
-        plot(lon, prof ./ maximum(prof), c="grey"); xlim(lon[1], lon[end]); xlabel("longitude (°), 0 = profile peak"); yticks([])
+        plot(lon, prof ./ maximum(prof), c="grey"); xlim(lon[1], lon[end]); xlabel(lonlab); yticks([])
         savefig(outfile); println(outfile)
         close("all")
     end
@@ -3820,7 +3821,10 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
     _lrfs_tracks.pdf, _sliding_lrfs.csv (window, strongest frequency), _lrfs_tracks.txt (slopes).
     """
     function sliding_lrfs(data, outdir, params; window=nothing, step=1, name_mod="pulsar", show_=false, nsig=3.0, style=:nasza,
-                          nulls=Int[], track_sign=nothing)
+                          nulls=Int[], track_sign=nothing, lon_zero=:centre, npeaks=1)
+        # lon_zero = :centre (0° dlugosci w srodku okna on-pulse bin_st-bin_end) albo :peak (0° w szczycie profilu, jak
+        # Basu & Mitra); faza przy fp zawsze liczona wzgledem szczytu profilu (tam sygnal najpewniejszy)
+        # npeaks = 1: tylko najsilniejsza czestotliwosc; 2: jeszcze drugi szczyt widma (jak wczesniej)
         # track_sign: konwencja fazy na wykresie tracks i w nachyleniach (-1 Basu & Mitra, +1 nasza = jak mapa fazy);
         # domyslnie -1 dla :basu, +1 dla :nasza; wersja koncowa: +1
         # nulls: numery impulsow (od 0) uznanych za nulle - czerwone kreski na panelu jasnosci (wersja :nasza)
@@ -3836,7 +3840,7 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
         p3 = get(p, "p3", nothing)
         r = sliding_lrfs_compute(data, bst, bend; window=window, step=step)
         t1 = sliding_lrfs_tracks(data, bst, bend; window=window, step=step, nsig=nsig, p3=p3, per_bin=basu, common_unwrap=!basu)
-        f2 = _second_peak(t1.spec, t1.freq, round(Int, t1.fp * window), t1.fwhm, window)
+        f2 = npeaks >= 2 ? _second_peak(t1.spec, t1.freq, round(Int, t1.fp * window), t1.fwhm, window) : nothing
         t2 = isnothing(f2) ? nothing : sliding_lrfs_tracks(data, bst, bend; window=window, step=step, nsig=nsig, p3=1 / f2,
                                                            per_bin=basu, common_unwrap=!basu)
         q = sliding_lrfs_phase(data, t1.fp, bst, bend; window=window, step=step, nsig=nsig)
@@ -3852,7 +3856,8 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
         prof = vec(mean(Float64.(data[good, bst:bend]), dims=1))
         dl = 360 * (bend - bst + 1) / nb
         lon = collect(range(-dl / 2, dl / 2, length=bend - bst + 1))
-        lon0 = lon .- lon[t1.jref]                               # 0 = szczyt profilu (jak w publikacji)
+        lon0 = lon_zero == :peak ? lon .- lon[t1.jref] : lon     # 0 = szczyt profilu (jak w publikacji) albo srodek okna
+        lonlab = lon_zero == :peak ? "longitude (°), 0 = profile peak" : "longitude (°), 0 = on-pulse window centre"
         st0 = r.centres .- (window - 1) / 2 .- 1                 # pierwszy impuls okna (od 0)
         avg = vec(mean(r.snr, dims=1))
         kp = clamp(round(Int, t1.fp * window), 1, length(avg))
@@ -3934,7 +3939,7 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
             xlim(0, 0.5); ylim(0, 1.05); xticks(0.0:0.1:0.5); yticks([0.0, 0.5, 1.0])
             xlabel("frequency (1/P)"); ylabel("intensity")
             subplot2grid((5, 7), (4, 4), colspan=3)
-            plot(lon0, prof ./ maximum(prof), c="grey"); xlim(lon0[1], lon0[end]); xlabel("longitude (°), 0 = profile peak"); yticks([])
+            plot(lon0, prof ./ maximum(prof), c="grey"); xlim(lon0[1], lon0[end]); xlabel(lonlab); yticks([])
             f = joinpath(outdir, "$(name_mod)_$(tag)_sliding.pdf")
             savefig(f); println(f)
             show_ && (show(); println("Enter - dalej"); readline(stdin; keep=false))
@@ -3961,13 +3966,13 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
                join(["szczyt $i: " * _info(t) for (i, t) in enumerate(ts)], " | ")
         println("  ", info)
         basu && sliding_lrfs_tracks_plot_v2([t1; isnothing(t2) ? [] : [t2]], labs, prof, lon0,
-                                            joinpath(outdir, "$(name_mod)_$(tag)_tracks.pdf"); sign=sg,
+                                            joinpath(outdir, "$(name_mod)_$(tag)_tracks.pdf"); sign=sg, lonlab=lonlab,
                                             title_="$(name_mod): okno $window, krok $step (jak Basu & Mitra 2018, rys. 2)
 " *
                                                    join([_info(t) for t in ts], "
 "))
         basu || sliding_lrfs_tracks_plot(ts, labs, prof, lon0, joinpath(outdir, "$(name_mod)_$(tag)_tracks.pdf"); sign=1,
-                                 note=basu ? "" : "rising phase = drift to later longitudes",
+                                 note="rising phase = drift to later longitudes; " * lonlab,
                                  title_="PSR $(name_mod)   nfft=$window   Nperiod=$N" * (basu ? "" : "   (krok $step)"))
         open(joinpath(outdir, "$(name_mod)_$(tag)_tracks.txt"), "w") do io
             println(io, info)
