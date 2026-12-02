@@ -1384,10 +1384,10 @@ data = Data.load_ascii(txt_file)
          #update_onpulse_single(vpmout*"J0034-0721")
         #
         # 2. Aktualizacja dla calosci danych w katalogu wyjsciowym:
-         update_onpulse_all(vpmout)
+         #update_onpulse_all(vpmout)
         #
         # 3. Uruchomienie LRFS z dlugoscia FFT pobrana z zaktualizowanego params.json:
-        # lrfs_params(vpmout*"J0034-0721"; show_=true)
+         lrfs_params(vpmout*"J0034-0721"; show_=true)
         # ----------------------------------------------------------------------
     end
 
