@@ -180,7 +180,7 @@ end
 # Glowny impuls (bin_st-bin_end) -> pulsar_slrfs_MP.pdf; jesli w params sa IP_start i IP_end, drugi wykres dla
 # interpulsu -> pulsar_slrfs_IP.pdf (tlo impulsu wtedy liczone poza oboma oknami).
 # Gotowe pdf kopiowane do <dir>/<psr>/ (tylko te pliki, nic innego nie ruszane; to_dir=false wylacza).
-# Robocze: <outdir>/<psr>/, wszystko: <outdir>/wszystkie.pdf, lista: <outdir>/podsumowanie.csv,
+# Robocze: <outdir>/<psr>/, wszystko: <outdir>/all_slrfs.pdf (kopia w <dir>/all_slrfs.pdf), lista: <outdir>/podsumowanie.csv,
 # opis cech (P3, nachylenia): <outdir>/info.txt
 # ---------------------------------------------------------------------------------------------------------
 SLA_DIR = F6_ROOT * "sliding_lrfs_all/"
@@ -196,7 +196,7 @@ function _sla_ip(p)
     return Int(a), Int(b)
 end
 
-"Jeden sliding LRFS (nasza wersja krok 1 + tracks Basu & Mitra krok 50) dla okna bst:bend -> plik pdf."
+"Jeden sliding LRFS (krok 1 + tracks krok 50) dla okna bst:bend -> plik pdf."
 function _sla_plot(D, p, bst, bend, w, nul, od, tag, psr; excl=Tuple{Int,Int}[])
     PL = SpaTs.Plot
     q = copy(p); q["bin_st"] = bst; q["bin_end"] = bend
@@ -318,7 +318,11 @@ function sliding_lrfs_all(; dir="/home/psr/data/OUTPUT/pazur/", outdir=SLA_DIR, 
     end
     pdfs = filter(isfile, pdfs)
     if !isempty(pdfs) && Sys.which("pdfunite") !== nothing
-        run(`pdfunite $pdfs $(outdir * "wszystkie.pdf")`); println("Wszystko w jednym pliku: $(outdir)wszystkie.pdf")
+        fa = outdir * "all_slrfs.pdf"
+        run(`pdfunite $pdfs $fa`); println("Wszystkie sliding LRFS w jednym pliku: $fa")
+        if to_dir
+            cp(fa, dir * "all_slrfs.pdf"; force=true); println("    kopia: $(dir)all_slrfs.pdf")
+        end
     end
     println("Lista: $(outdir)podsumowanie.csv   cechy: $(outdir)info.txt")
 end
