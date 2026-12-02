@@ -1068,11 +1068,42 @@ data = Data.load_ascii(txt_file)
 
 
 
+    """
+        _normalize_zap_ranges(val) -> Union{String, Nothing}
+
+    Converts a zap specification from `params.json` into a space-separated
+    range string suitable for `Data.zap!`, or returns `nothing` if empty.
+    """
+    function _normalize_zap_ranges(val)
+        (isnothing(val) || ismissing(val)) && return nothing
+        s = val isa AbstractVector ? join(string.(val), " ") : string(val)
+        s = strip(replace(s, "," => " "))
+        (isempty(s) || lowercase(s) == "none") && return nothing
+        return s
+    end
+
+    """
+        _apply_zaps!(data, p::AbstractDict)
+
+    Applies pulse zaps from both `"zaps"` and `"zaps2_rfi"` in `params.json`.
+    """
+    function _apply_zaps!(data, p::AbstractDict)
+        for key in ("zaps", "zaps2_rfi")
+            if haskey(p, key)
+                ranges = _normalize_zap_ranges(p[key])
+                if !isnothing(ranges)
+                    Data.zap!(data; ranges=ranges)
+                end
+            end
+        end
+        return data
+    end
+
  function lrfs(outdir; start=1, number=nothing, darkness=0.3, show_=true, nfft=nothing, manual_nfft=nothing)
         txt_file = ensure_debase_file(outdir)
         p = Tools.read_params(joinpath(outdir, "params.json"))
         data = Data.load_ascii(txt_file)
-        Data.zap!(data; ranges=haskey(p, "zaps") ? p["zaps"] : nothing)
+        _apply_zaps!(data, p)
         bin_st = Int(p["bin_st"])
         bin_end = Int(p["bin_end"])
         psr_name = basename(rstrip(outdir, ['/', '\\']))
@@ -1102,7 +1133,7 @@ data = Data.load_ascii(txt_file)
         txt_file = ensure_debase_file(outdir)
         p = Tools.read_params(joinpath(outdir, "params.json"))
         data = Data.load_ascii(txt_file)
-        Data.zap!(data; ranges=haskey(p, "zaps") ? p["zaps"] : nothing)
+        _apply_zaps!(data, p)
         bin_st = Int(p["bin_st"])
         bin_end = Int(p["bin_end"])
         psr_name = basename(rstrip(outdir, ['/', '\\']))
@@ -1131,7 +1162,7 @@ data = Data.load_ascii(txt_file)
         txt_file = ensure_debase_file(outdir)
         p = Tools.read_params(joinpath(outdir, "params.json"))
         data = Data.load_ascii(txt_file)
-        Data.zap!(data; ranges=haskey(p, "zaps") ? p["zaps"] : nothing)
+        _apply_zaps!(data, p)
         bin_st = Int(p["bin_st"])
         bin_end = Int(p["bin_end"])
         psr_name = basename(rstrip(outdir, ['/', '\\']))
@@ -1141,36 +1172,100 @@ data = Data.load_ascii(txt_file)
     end
 
     """
+        _parse_param_int(p::AbstractDict, key::AbstractString) -> Union{Int, Nothing}
+
+    Safely extracts an integer parameter from a parsed `params.json` dictionary,
+    returning `nothing` if the key is missing, `nothing`, `missing`, or empty.
+    """
+    function _parse_param_int(p::AbstractDict, key::AbstractString)
+        haskey(p, key) || return nothing
+        val = p[key]
+        (isnothing(val) || ismissing(val)) && return nothing
+        if val isa Integer
+            return Int(val)
+        elseif val isa Real
+            return round(Int, val)
+        elseif val isa AbstractString
+            s = strip(val)
+            isempty(s) && return nothing
+            v = tryparse(Float64, replace(s, "," => "."))
+            return isnothing(v) ? nothing : round(Int, v)
+        end
+        return nothing
+    end
+
+    """
+        _pulse_windows_from_params(p::AbstractDict, nbins::Int)
+
+    Collects valid main-pulse (`bin_st`, `bin_end`) and interpulse (`IP_start`, `IP_end`)
+    bin ranges from `params.json` parameters.
+    """
+    function _pulse_windows_from_params(p::AbstractDict, nbins::Int)
+        specs = (
+            ("MP", "bin_st", "bin_end"),
+            ("IP", "IP_start", "IP_end"),
+        )
+        windows = NamedTuple{(:label, :bin_st, :bin_end), Tuple{String, Int, Int}}[]
+        for (label, st_key, en_key) in specs
+            st = _parse_param_int(p, st_key)
+            en = _parse_param_int(p, en_key)
+            if isnothing(st) && isnothing(en)
+                continue
+            elseif isnothing(st) || isnothing(en)
+                @warn "Incomplete $label window in params.json ($st_key=$st, $en_key=$en); skipping $label."
+                continue
+            elseif st < 1 || en > nbins || st > en
+                @warn "Invalid $label window in params.json ($st_key=$st, $en_key=$en for nbins=$nbins); skipping $label."
+                continue
+            end
+            push!(windows, (label=label, bin_st=st, bin_end=en))
+        end
+        return windows
+    end
+
+    """
         lrfs_params(outdir; start=1, number=nothing, darkness=0.3, show_=true)
 
     Alternative LRFS function that strictly takes the FFT length (`fft` or `nfft`)
-    from the updated `params.json` (as populated from `onpulsefixing.csv`).
-    If not specified in `params.json`, defaults to 256.
+    from `params.json` (defaulting to 256 if unspecified) and generates LRFS plots
+    for both the main pulse (`bin_st`, `bin_end`) and interpulse (`IP_start`, `IP_end`)
+    when present in `params.json`.
     """
     function lrfs_params(outdir; start=1, number=nothing, darkness=0.3, show_=true)
         txt_file = ensure_debase_file(outdir)
-        p = Tools.read_params(joinpath(outdir, "params.json"))
+        params_file = joinpath(outdir, "params.json")
+        p = Tools.read_params(params_file)
         data = Data.load_ascii(txt_file)
-        Data.zap!(data; ranges=haskey(p, "zaps") ? p["zaps"] : nothing)
-        bin_st = Int(p["bin_st"])
-        bin_end = Int(p["bin_end"])
+        _apply_zaps!(data, p)
+        nbins = size(data, 2)
         psr_name = basename(rstrip(outdir, ['/', '\\']))
 
+        windows = _pulse_windows_from_params(p, nbins)
+        isempty(windows) && error("No valid main pulse (bin_st, bin_end) or interpulse (IP_start, IP_end) window found in $params_file.")
+
         # Read Nfft strictly from params.json ("fft" or "nfft")
-        nfft_val = if haskey(p, "fft") && !isnothing(p["fft"])
-            Int(p["fft"])
-        elseif haskey(p, "nfft") && !isnothing(p["nfft"])
-            Int(p["nfft"])
-        else
-            @warn "No 'fft' or 'nfft' found in $(joinpath(outdir, "params.json")), defaulting to 256."
-            256
+        nfft_val = _parse_param_int(p, "fft")
+        if isnothing(nfft_val) || nfft_val <= 0
+            nfft_val = _parse_param_int(p, "nfft")
+        end
+        if isnothing(nfft_val) || nfft_val <= 0
+            @warn "No valid 'fft' or 'nfft' found in $params_file, defaulting to 256."
+            nfft_val = 256
         end
 
-        println(">>> Running lrfs_params for $psr_name with Nfft=$nfft_val from params.json <<<")
-        return Plot.lrfs_obsolete(data, outdir; start=start, number=number,
-                                  bin_st=bin_st, bin_end=bin_end,
-                                  darkness=darkness, name_mod="$(psr_name)_Nfft$(nfft_val)",
-                                  manual_nfft=nfft_val, show_=show_)
+        results = Dict{String, Any}()
+        for w in windows
+            println(">>> Running lrfs_params ($(w.label): bins $(w.bin_st):$(w.bin_end)) for $psr_name with Nfft=$nfft_val from params.json <<<")
+            results[w.label] = Plot.lrfs_obsolete(
+                data, outdir;
+                start=start, number=number,
+                bin_st=w.bin_st, bin_end=w.bin_end,
+                darkness=darkness,
+                name_mod="$(psr_name)_$(w.label)_Nfft$(nfft_val)",
+                manual_nfft=nfft_val, show_=show_,
+            )
+        end
+        return results
     end
 
     """
@@ -1183,7 +1278,7 @@ data = Data.load_ascii(txt_file)
         txt_file = ensure_debase_file(outdir)
         p = Tools.read_params(joinpath(outdir, "params.json"))
         data = Data.load_ascii(txt_file)
-        Data.zap!(data; ranges=haskey(p, "zaps") ? p["zaps"] : nothing)
+        _apply_zaps!(data, p)
         bin_st = Int(p["bin_st"])
         bin_end = Int(p["bin_end"])
         psr_name = basename(rstrip(outdir, ['/', '\\']))
