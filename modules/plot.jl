@@ -3870,10 +3870,10 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
         window = min(sl_window(p, window), N)
         p3 = get(p, "p3", nothing)
         r = sliding_lrfs_compute(data, bst, bend; window=window, step=step)
-        t1 = sliding_lrfs_tracks(data, bst, bend; window=window, step=step, nsig=nsig, p3=p3, per_bin=basu, common_unwrap=!basu || !PHASE_ZERO_PEAK[])
+        t1 = sliding_lrfs_tracks(data, bst, bend; window=window, step=step, nsig=nsig, p3=p3, per_bin=false, common_unwrap=!basu || !PHASE_ZERO_PEAK[])
         f2 = npeaks >= 2 ? _second_peak(t1.spec, t1.freq, round(Int, t1.fp * window), t1.fwhm, window) : nothing
         t2 = isnothing(f2) ? nothing : sliding_lrfs_tracks(data, bst, bend; window=window, step=step, nsig=nsig, p3=1 / f2,
-                                                           per_bin=basu, common_unwrap=!basu || !PHASE_ZERO_PEAK[])
+                                                           per_bin=false, common_unwrap=!basu || !PHASE_ZERO_PEAK[])
         q = sliding_lrfs_phase(data, t1.fp, bst, bend; window=window, step=step, nsig=nsig)
         mkpath(outdir)
         open(joinpath(outdir, "$(name_mod)_$(tag)_sliding.csv"), "w") do io
