@@ -3680,7 +3680,7 @@ Okna bez fazy w szczycie profilu - puste.
             end
         end
         # nachylenia osobno w kazdej skladowej (przez przerwe faza niejednoznaczna o 360°)
-        comps = _profile_components(prof)
+        comps = [1:length(prof)]                       # bez podzialu na skladowe: jedno nachylenie dla calego okna
         cslope = fill(NaN, length(starts), length(comps))
         for (c, r) in enumerate(comps), b in axes(Φ, 1)
             js = [j for j in r if isfinite(Φ[b, j])]
@@ -3985,7 +3985,8 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
             # z nachylen okien psula sie od okien ze skokiem o 360° i od slabych skladowych (J1901: -86 zamiast ~0)
             tr = dc_track(Xdc, bst:bend, offdc, t.fp, t.window; hw=3 * t.fwhm / 2.355, step=max(1, t.window ÷ 4),
                           comps=t.comps, jref=t.jref, nsig=nsig, dlon=360 / nb)
-            cs = join([isfinite(tr.slopes[c]) ? @sprintf("comp.%d %.1f ± %.1f", c, sg * tr.slopes[c], tr.errs[c]) : "comp.$c -"
+            cs = length(tr.slopes) == 1 ? (isfinite(tr.slopes[1]) ? @sprintf("%.1f ± %.1f", sg * tr.slopes[1], tr.errs[1]) : "-") :
+                 join([isfinite(tr.slopes[c]) ? @sprintf("comp.%d %.1f ± %.1f", c, sg * tr.slopes[c], tr.errs[c]) : "comp.$c -"
                        for c in eachindex(tr.slopes)], ", ")
             long = @sprintf("fp = %.4f (P3 = %.2f P), FWHM = %.4f, S = %.1f, windows with phase %d of %d, phase slope in components: %s °/° (%s)",
                      t.fp, 1 / t.fp, t.fwhm, t.S, length(sl), length(t.starts), cs,
