@@ -3501,29 +3501,36 @@ szczytu, co najmniej 10 binow od siebie). Faza przez przerwe miedzy skladowymi j
         return [1:cut, cut+1:length(prof)]
     end
 
+    # true = stara wersja: faza w kazdym oknie przesunieta tak, by w szczycie profilu bylo 0; false (domyslnie) = faza
+    # surowa (wzgledem bezwzglednego numeru impulsu), tylko rozwinieta wzdluz dlugosci (bez skokow o 360°)
+    const PHASE_ZERO_PEAK = Ref(false)
+
     """
 Mapa fazy (okna x biny, stopnie, NaN = nieistotne) rozwinieta: w kazdym oknie 0 w binie `jref` (szczyt profilu),
 potem kazdy punkt w obrocie najblizszym wspolnej sciezki (srednia kolowa po oknach, rozwinieta od szczytu profilu).
 Okna bez fazy w szczycie profilu - puste.
 """
-    function _unwrap_phase_map(P, jref)
+    function _unwrap_phase_map(P, jref; zero_peak=PHASE_ZERO_PEAK[])
         U = fill(NaN, size(P))
         for b in axes(P, 1)
-            isfinite(P[b, jref]) || continue
+            zero_peak && !isfinite(P[b, jref]) && continue
+            p0 = zero_peak ? P[b, jref] : 0.0
             for j in axes(P, 2)
-                isfinite(P[b, j]) && (U[b, j] = mod(P[b, j] - P[b, jref] + 180, 360) - 180)
+                isfinite(P[b, j]) && (U[b, j] = mod(P[b, j] - p0 + 180, 360) - 180)
             end
         end
         ref = [let v = filter(isfinite, U[:, j]); length(v) < 0.2 * size(U, 1) ? NaN : rad2deg(angle(sum(cis.(deg2rad.(v))))) end
                for j in axes(U, 2)]
+        # start rozwijania: szczyt profilu (albo najblizszy bin z faza); bez zera - wartosc surowa zostaje
+        j0 = isfinite(ref[jref]) ? jref : let c = findall(isfinite, ref); isempty(c) ? jref : c[argmin(abs.(c .- jref))] end
         for dir in (1, -1)
-            prev = 0.0; j = jref + dir
+            prev = zero_peak || !isfinite(ref[j0]) ? 0.0 : ref[j0]; j = j0 + dir
             while 1 <= j <= length(ref)
                 if isfinite(ref[j]); ref[j] -= 360 * round((ref[j] - prev) / 360); prev = ref[j]; end
                 j += dir
             end
         end
-        isfinite(ref[jref]) || (ref[jref] = 0.0)
+        zero_peak && (isfinite(ref[jref]) || (ref[jref] = 0.0))
         for j in axes(U, 2)
             isfinite(ref[j]) || continue
             for b in axes(U, 1)
@@ -3540,8 +3547,9 @@ Okna bez fazy w szczycie profilu - puste.
     frequency fp and its width δf = FWHM/2.355 come from the time-averaged collapsed LRFS; then in every
     window and at every on-pulse longitude the largest LRFS amplitude within fp ± 3δf is taken, kept only
     if > nsig × the off-pulse rms, with its phase (kernel e^(+2πi f n): rising phase = drift to later
-    longitudes). The window start is arbitrary w.r.t. P3, so each window's phases are set to 0 at the
-    profile peak (as in the paper) and unwrapped outwards from it. Per window a straight line is fitted
+    longitudes). Phases are taken w.r.t. the ABSOLUTE pulse number (factor e^(-2πi k (s-1)/window)), so windows
+    are comparable without any shift, and only unwrapped along longitude (no 360° jumps); PHASE_ZERO_PEAK[] = true
+    restores the old version (0 at the profile peak in every window, as in the paper). Per window a straight line is fitted
     to the significant phases (slope in deg/deg) - its spread is the temporal variation of the drift.
     """
     function sliding_lrfs_tracks(data, bin_st, bin_end; window=256, step=1, nsig=3.0, p3=nothing, per_bin=false,
@@ -3607,17 +3615,24 @@ Okna bez fazy w szczycie profilu - puste.
             # binach daja skoki fazy (sasiednie biny DFT maja przesunieta faze) - test syntetyczny
             k = band[argmax([sum(abs2, @view Fo[k + 1, :]) for k in band])]
             amp = zeros(length(on)); ph = zeros(length(on))
+            zp = PHASE_ZERO_PEAK[]
             for j in eachindex(on)
                 kj = per_bin ? band[argmax([abs(Fo[kk + 1, j]) for kk in band])] : k
-                c = conj(Fo[kj + 1, j])                      # conj: kernel e^(+2πi f n)
+                # conj: kernel e^(+2πi f n); bez zera w szczycie faza wzgledem BEZWZGLEDNEGO numeru impulsu
+                # (czynnik e^(-2πi k (s-1)/window)), wiec okna sa porownywalne bez przesuwania
+                c = conj(zp ? Fo[kj + 1, j] : Fo[kj + 1, j] * cis(-2π * kj * (s - 1) / window))
                 amp[j] = abs(c); ph[j] = rad2deg(angle(c))
             end
             sig = amp .> nsig * rms
-            sig[jref] || continue                            # brak odniesienia w tym oknie
-            ph .-= ph[jref]
-            for dir in (1, -1)                               # rozwiniecie od szczytu profilu na zewnatrz
-                prev = 0.0
-                j = jref + dir
+            if zp
+                sig[jref] || continue                        # brak odniesienia w tym oknie
+                ph .-= ph[jref]
+            end
+            any(sig) || continue
+            j0 = sig[jref] ? jref : findall(sig)[argmax(amp[sig])]   # start rozwijania: szczyt albo najsilniejszy bin
+            for dir in (1, -1)                               # rozwiniecie od punktu startu na zewnatrz
+                prev = zp ? 0.0 : ph[j0]
+                j = j0 + dir
                 while 1 <= j <= length(on)
                     if sig[j]
                         while ph[j] - prev > 180; ph[j] -= 360; end
@@ -3855,10 +3870,10 @@ drifting"). Several peaks (`ts`) are drawn in different colours, as their Fig. 4
         window = min(sl_window(p, window), N)
         p3 = get(p, "p3", nothing)
         r = sliding_lrfs_compute(data, bst, bend; window=window, step=step)
-        t1 = sliding_lrfs_tracks(data, bst, bend; window=window, step=step, nsig=nsig, p3=p3, per_bin=basu, common_unwrap=!basu)
+        t1 = sliding_lrfs_tracks(data, bst, bend; window=window, step=step, nsig=nsig, p3=p3, per_bin=basu, common_unwrap=!basu || !PHASE_ZERO_PEAK[])
         f2 = npeaks >= 2 ? _second_peak(t1.spec, t1.freq, round(Int, t1.fp * window), t1.fwhm, window) : nothing
         t2 = isnothing(f2) ? nothing : sliding_lrfs_tracks(data, bst, bend; window=window, step=step, nsig=nsig, p3=1 / f2,
-                                                           per_bin=basu, common_unwrap=!basu)
+                                                           per_bin=basu, common_unwrap=!basu || !PHASE_ZERO_PEAK[])
         q = sliding_lrfs_phase(data, t1.fp, bst, bend; window=window, step=step, nsig=nsig)
         mkpath(outdir)
         open(joinpath(outdir, "$(name_mod)_$(tag)_sliding.csv"), "w") do io
