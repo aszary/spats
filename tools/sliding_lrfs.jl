@@ -303,6 +303,9 @@ function sliding_lrfs_all(; dir="/home/psr/data/OUTPUT/pazur/", outdir=SLA_DIR, 
         occursin(r"^part_\d+\.csv$", basename(f)) && append!(rows, collect(Iterators.drop(eachline(f), 1)))
         occursin(r"^info_\d+\.txt$", basename(f)) && append!(info, readlines(f))
     end
+    # ten sam pulsar policzony kilka razy (only=...): zostaje ostatni wpis
+    last_by(v, key) = (d = Dict{String,String}(); foreach(x -> d[key(x)] = x, v); collect(values(d)))
+    rows = last_by(rows, r -> split(r, ",")[1]); info = last_by(info, l -> first(split(l)))
     sort!(rows); sort!(info)
     write(outdir * "podsumowanie.csv", "pulsar,status,N,okno,nulle\n" * join(rows, "\n") * "\n")
     write(outdir * "info.txt", join(info, "\n") * "\n")
