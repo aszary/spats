@@ -264,7 +264,7 @@ function _sla_part(dir, outdir, k, n; only=nothing, to_dir=true)
     done = isfile(f) ? Set(split(l, ",")[1] for l in Iterators.drop(eachline(f), 1)) : Set{String}()
     isfile(f) || open(io -> println(io, "pulsar,status,N,okno,nulle,interpuls"), f, "w")
     psrs = only === nothing ? sort(filter(d -> isfile(joinpath(dir, d, "params.json")), readdir(dir)))[k:n:end] : only
-    for psr in filter(!in(done), psrs)
+    for psr in (only === nothing ? filter(!in(done), psrs) : psrs)   # wybrane pulsary liczymy zawsze od nowa
         t0 = time()
         st, info = try
             _sla_one(psr, dir, outdir; to_dir=to_dir)
