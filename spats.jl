@@ -1083,12 +1083,12 @@ data = Data.load_ascii(txt_file)
     end
 
     """
-        _apply_zaps!(data, p::AbstractDict)
+        _apply_zaps!(data, p::AbstractDict; keys=("zaps", "zaps2_rfi"))
 
-    Applies pulse zaps from both `"zaps"` and `"zaps2_rfi"` in `params.json`.
+    Applies pulse zaps from the specified keys in `params.json`.
     """
-    function _apply_zaps!(data, p::AbstractDict)
-        for key in ("zaps", "zaps2_rfi")
+    function _apply_zaps!(data, p::AbstractDict; keys=("zaps", "zaps2_rfi"))
+        for key in keys
             if haskey(p, key)
                 ranges = _normalize_zap_ranges(p[key])
                 if !isnothing(ranges)
@@ -1238,7 +1238,7 @@ data = Data.load_ascii(txt_file)
         params_file = joinpath(outdir, "params.json")
         p = Tools.read_params(params_file)
         data = Data.load_ascii(txt_file)
-        _apply_zaps!(data, p)
+        _apply_zaps!(data, p; keys=("zaps2_rfi",))
         nbins = size(data, 2)
         psr_name = basename(rstrip(outdir, ['/', '\\']))
 
@@ -1284,8 +1284,8 @@ data = Data.load_ascii(txt_file)
     and `p3` (when `> 1.0`, otherwise falling back to automatic peak detection)
     from `params.json` (defaulting `nfft` to 256 if unspecified), and generates
     LRFS plots for both the main pulse (`bin_st`, `bin_end`) and interpulse
-    (`IP_start`, `IP_end`) when present in `params.json`, applying zaps from
-    both `zaps` and `zaps2_rfi`. Saves only `pulsar_lrfs_MP.pdf` /
+    (`IP_start`, `IP_end`) when present in `params.json`, applying zaps only
+    from `zaps2_rfi`. Saves only `pulsar_lrfs_MP.pdf` /
     `pulsar_lrfs_IP.pdf` in `outdir` (and optionally appends labeled pages to
     `pdf_pages`).
     """
