@@ -1595,8 +1595,8 @@ data = Data.load_ascii(txt_file)
          #lrfs_params(vpmout*"J1932+1059"; show_=true)
         
         
-         lrfs_params2(vpmout*"J0108-1431"; show_=true)
-         lrfs_params2(vpmout*"J0856-6137"; show_=true)
+         #lrfs_params2(vpmout*"J0108-1431"; show_=true)
+         lrfs_params2(vpmout*"J0629+2415"; show_=true)
         # 4. Uruchomienie LRFS dla wszystkich pulsarow i zapis zbiorczego lrfs_all.pdf:
          
         
