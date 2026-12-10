@@ -639,38 +639,53 @@ module Plot
     end
 
     """
-        _unwrap_good_outward(raw_phase, amp_row, good_mask) -> Vector{Float64}
+        _unwrap_good_outward(raw_phase, amp_row, good_mask; zero_peak=true, unwrap=true) -> Vector{Float64}
 
-    Unwraps phases (in degrees) across `good_mask` bins outward from the
-    maximum-amplitude bin so low-SNR edge noise cannot introduce ±360° runaway.
+    Aligns phases (in degrees) cleanly for the FFT phase panel:
+    - When `zero_peak=true`, shifts phase by the strongest-amplitude `good_mask`
+      bin so that peak modulation sits at `0°` (wrapped into `[-180°, 180°)`).
+    - When `unwrap=true`, unwraps `good_mask` bins outward from that anchor via
+      nearest-360° branch rounding (`360 * round(...)`), then snaps low-amplitude
+      (`!good_mask`) bins onto the nearest `good_mask` bin's 360° branch.
     """
     function _unwrap_good_outward(raw_phase::AbstractVector{<:Real},
                                   amp_row::AbstractVector{<:Real},
-                                  good_mask::AbstractVector{Bool})
+                                  good_mask::AbstractVector{Bool};
+                                  zero_peak::Bool=true,
+                                  unwrap::Bool=true)
         out = Float64.(raw_phase)
+        isempty(out) && return out
         good_idx = findall(good_mask)
-        length(good_idx) <= 1 && return out
+        isempty(good_idx) && return out
 
         best_pos = argmax(amp_row[good_idx])
+        anchor_idx = good_idx[best_pos]
+
+        if zero_peak
+            p0 = out[anchor_idx]
+            @inbounds for j in eachindex(out)
+                out[j] = mod(out[j] - p0 + 180.0, 360.0) - 180.0
+            end
+        end
+
+        unwrap || return out
+        length(good_idx) <= 1 && return out
+
         for k in (best_pos + 1):length(good_idx)
             prev_val = out[good_idx[k - 1]]
             idx = good_idx[k]
-            while out[idx] - prev_val > 180.0
-                out[idx] -= 360.0
-            end
-            while out[idx] - prev_val < -180.0
-                out[idx] += 360.0
-            end
+            out[idx] -= 360.0 * round((out[idx] - prev_val) / 360.0)
         end
         for k in (best_pos - 1):-1:1
             next_val = out[good_idx[k + 1]]
             idx = good_idx[k]
-            while out[idx] - next_val > 180.0
-                out[idx] -= 360.0
-            end
-            while out[idx] - next_val < -180.0
-                out[idx] += 360.0
-            end
+            out[idx] -= 360.0 * round((out[idx] - next_val) / 360.0)
+        end
+
+        for j in eachindex(out)
+            good_mask[j] && continue
+            g_idx = good_idx[argmin(abs.(good_idx .- j))]
+            out[j] += 360.0 * round((out[g_idx] - out[j]) / 360.0)
         end
         return out
     end
@@ -698,7 +713,7 @@ module Plot
         return (mid - half_span, mid + half_span)
     end
 
-    function lrfs_obsolete(data, outdir; start=1, number=nothing, cmap="viridis", bin_st=nothing, bin_end=nothing, darkness=0.5, name_mod="0", change_fftphase=true, show_=false, nfft=nothing, manual_nfft=nothing, p3=nothing, out_file=nothing, pdf_pages=nothing, page_title=nothing, local_fit::Bool=false, mask_zapped::Bool=false, clean_phase::Bool=true, amp_thresh::Real=0.1)
+    function lrfs_obsolete(data, outdir; start=1, number=nothing, cmap="viridis", bin_st=nothing, bin_end=nothing, darkness=0.5, name_mod="0", change_fftphase=true, show_=false, nfft=nothing, manual_nfft=nothing, p3=nothing, out_file=nothing, pdf_pages=nothing, page_title=nothing, local_fit::Bool=false, mask_zapped::Bool=false, clean_phase::Bool=true, amp_thresh::Real=0.1, zero_peak::Bool=true)
 
         num, bins = size(data)
         if number == nothing
@@ -765,24 +780,23 @@ module Plot
         max_amp = isempty(amp_row) ? 0.0 : maximum(amp_row)
         good_mask = max_amp > 0 ? (amp_row .>= Float64(amp_thresh) * max_amp) : trues(length(amp_row))
         phase_ = rad2deg.(angle.(conj.(view(lrfs, peak, :))))
-        if change_fftphase == true
-            if clean_phase
-                phase_ = _unwrap_good_outward(phase_, amp_row, good_mask)
-            else
-                for i in 1:length(phase_)-1
-                    changed = true
-                    while changed
-                        changed = false
-                        dp = abs(phase_[i+1] - phase_[i])
-                        dpp = abs(phase_[i+1]+360. - phase_[i])
-                        dpm = abs(phase_[i+1]-360. - phase_[i])
-                        if dpp < dp
-                            phase_[i+1] += 360
-                            changed = true
-                        elseif dpm < dp
-                            phase_[i+1] -= 360
-                            changed = true
-                        end
+        if clean_phase
+            phase_ = _unwrap_good_outward(phase_, amp_row, good_mask;
+                                          zero_peak=zero_peak, unwrap=(change_fftphase == true))
+        elseif change_fftphase == true
+            for i in 1:length(phase_)-1
+                changed = true
+                while changed
+                    changed = false
+                    dp = abs(phase_[i+1] - phase_[i])
+                    dpp = abs(phase_[i+1]+360. - phase_[i])
+                    dpm = abs(phase_[i+1]-360. - phase_[i])
+                    if dpp < dp
+                        phase_[i+1] += 360
+                        changed = true
+                    elseif dpm < dp
+                        phase_[i+1] -= 360
+                        changed = true
                     end
                 end
             end
