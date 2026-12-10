@@ -1231,19 +1231,9 @@ data = Data.load_ascii(txt_file)
         return windows
     end
 
-    """
-        lrfs_params(outdir; start=1, number=nothing, darkness=0.3, show_=true, pdf_pages=nothing)
-
-    Alternative LRFS function that strictly takes the FFT length (`fft` or `nfft`)
-    and `p3` (when `> 1.0`, otherwise falling back to automatic peak detection)
-    from `params.json` (defaulting `nfft` to 256 if unspecified), and generates
-    LRFS plots for both the main pulse (`bin_st`, `bin_end`) and interpulse
-    (`IP_start`, `IP_end`) when present in `params.json`, applying zaps from
-    both `zaps` and `zaps2_rfi`. Saves only `pulsar_lrfs_MP.pdf` /
-    `pulsar_lrfs_IP.pdf` in `outdir` (and optionally appends labeled pages to
-    `pdf_pages`).
-    """
-    function lrfs_params(outdir; start=1, number=nothing, darkness=0.3, show_=true, pdf_pages=nothing)
+    function _lrfs_params_impl(outdir; start=1, number=nothing, darkness=0.3, show_=true,
+                               pdf_pages=nothing, local_fit::Bool=false, mask_zapped::Bool=false,
+                               fn_label::AbstractString="lrfs_params")
         txt_file = ensure_debase_file(outdir)
         params_file = joinpath(outdir, "params.json")
         p = Tools.read_params(params_file)
@@ -1270,7 +1260,7 @@ data = Data.load_ascii(txt_file)
 
         results = Dict{String, Any}()
         for w in windows
-            println(">>> Running lrfs_params ($(w.label): bins $(w.bin_st):$(w.bin_end)) for $psr_name with Nfft=$nfft_val, p3=$(something(p3_val, "auto")) from params.json <<<")
+            println(">>> Running $fn_label ($(w.label): bins $(w.bin_st):$(w.bin_end)) for $psr_name with Nfft=$nfft_val, p3=$(something(p3_val, "auto")) from params.json <<<")
             results[w.label] = Plot.lrfs_obsolete(
                 data, outdir;
                 start=start, number=number,
@@ -1281,20 +1271,47 @@ data = Data.load_ascii(txt_file)
                 pdf_pages=pdf_pages,
                 page_title="$(psr_name) — $(w.label) (Nfft=$(nfft_val))",
                 manual_nfft=nfft_val, p3=p3_val, show_=show_,
+                local_fit=local_fit, mask_zapped=mask_zapped,
             )
         end
         return results
     end
 
     """
-        lrfs_params_all(vpmout; out_pdf=joinpath(vpmout, "lrfs_all.pdf"), start=1, number=nothing, darkness=0.3, show_=false)
+        lrfs_params(outdir; start=1, number=nothing, darkness=0.3, show_=true, pdf_pages=nothing)
 
-    Runs `lrfs_params` on every pulsar subdirectory in `vpmout` containing
-    `params.json`, saving `pulsar_lrfs_MP.pdf` / `pulsar_lrfs_IP.pdf` in each
-    pulsar directory and compiling all calculated LRFS plots (labeled with
-    pulsar name and component) into a single multi-page `lrfs_all.pdf`.
+    Alternative LRFS function that strictly takes the FFT length (`fft` or `nfft`)
+    and `p3` (when `> 1.0`, otherwise falling back to automatic peak detection)
+    from `params.json` (defaulting `nfft` to 256 if unspecified), and generates
+    LRFS plots for both the main pulse (`bin_st`, `bin_end`) and interpulse
+    (`IP_start`, `IP_end`) when present in `params.json`, applying zaps from
+    both `zaps` and `zaps2_rfi`. Saves only `pulsar_lrfs_MP.pdf` /
+    `pulsar_lrfs_IP.pdf` in `outdir` (and optionally appends labeled pages to
+    `pdf_pages`).
     """
-    function lrfs_params_all(vpmout; out_pdf=joinpath(vpmout, "lrfs_all.pdf"), start=1, number=nothing, darkness=0.3, show_=false)
+    function lrfs_params(outdir; start=1, number=nothing, darkness=0.3, show_=true, pdf_pages=nothing)
+        return _lrfs_params_impl(outdir; start=start, number=number, darkness=darkness,
+                                 show_=show_, pdf_pages=pdf_pages,
+                                 local_fit=false, mask_zapped=false, fn_label="lrfs_params")
+    end
+
+    """
+        lrfs_params2(outdir; start=1, number=nothing, darkness=0.3, show_=true, pdf_pages=nothing)
+
+    Improved variant of `lrfs_params` using a local, bounded Gaussian fit around
+    `1 / p3` (with narrow initial width and local baseline/amplitude estimates)
+    and zapped-row-masked mean subtraction so unrelated spectral power or zapped
+    pulses do not pull the Gaussian fit off the target `P3` peak.
+    """
+    function lrfs_params2(outdir; start=1, number=nothing, darkness=0.3, show_=true, pdf_pages=nothing)
+        return _lrfs_params_impl(outdir; start=start, number=number, darkness=darkness,
+                                 show_=show_, pdf_pages=pdf_pages,
+                                 local_fit=true, mask_zapped=true, fn_label="lrfs_params2")
+    end
+
+    function _lrfs_params_all_impl(vpmout, runner_fn; out_pdf=joinpath(vpmout, "lrfs_all.pdf"),
+                                   start=1, number=nothing, darkness=0.3, show_=false,
+                                   fn_label::AbstractString="lrfs_params")
         isdir(vpmout) || error("Directory does not exist: $vpmout")
         psr_dirs = sort(filter(d -> isdir(d) && isfile(joinpath(d, "params.json")), readdir(vpmout; join=true)))
         if isempty(psr_dirs)
@@ -1309,16 +1326,16 @@ data = Data.load_ascii(txt_file)
         try
             for (i, psr_dir) in enumerate(psr_dirs)
                 psr_name = basename(rstrip(psr_dir, ['/', '\\']))
-                println("\n[$i/$(length(psr_dirs))] Running lrfs_params for $psr_name ...")
+                println("\n[$i/$(length(psr_dirs))] Running $fn_label for $psr_name ...")
                 try
-                    res = lrfs_params(psr_dir; start=start, number=number,
-                                      darkness=darkness, show_=show_, pdf_pages=pdf_pages)
+                    res = runner_fn(psr_dir; start=start, number=number,
+                                    darkness=darkness, show_=show_, pdf_pages=pdf_pages)
                     results[psr_name] = res
                     n_plots += length(res)
                 catch e
                     Plot.close_figures()
                     push!(failed, psr_name)
-                    @warn "Failed lrfs_params for $psr_name: $e"
+                    @warn "Failed $fn_label for $psr_name: $e"
                 end
             end
         finally
@@ -1329,11 +1346,36 @@ data = Data.load_ascii(txt_file)
             rm(out_pdf; force=true)
         end
 
-        println("\nBatch lrfs_params_all complete: $(length(results))/$(length(psr_dirs)) pulsars succeeded, $n_plots LRFS plots written to $out_pdf")
+        println("\nBatch $(fn_label)_all complete: $(length(results))/$(length(psr_dirs)) pulsars succeeded, $n_plots LRFS plots written to $out_pdf")
         if !isempty(failed)
             println("Failed pulsars ($(length(failed))): ", join(failed, ", "))
         end
         return results
+    end
+
+    """
+        lrfs_params_all(vpmout; out_pdf=joinpath(vpmout, "lrfs_all.pdf"), start=1, number=nothing, darkness=0.3, show_=false)
+
+    Runs `lrfs_params` on every pulsar subdirectory in `vpmout` containing
+    `params.json`, saving `pulsar_lrfs_MP.pdf` / `pulsar_lrfs_IP.pdf` in each
+    pulsar directory and compiling all calculated LRFS plots (labeled with
+    pulsar name and component) into a single multi-page `lrfs_all.pdf`.
+    """
+    function lrfs_params_all(vpmout; out_pdf=joinpath(vpmout, "lrfs_all.pdf"), start=1, number=nothing, darkness=0.3, show_=false)
+        return _lrfs_params_all_impl(vpmout, lrfs_params; out_pdf=out_pdf, start=start,
+                                     number=number, darkness=darkness, show_=show_, fn_label="lrfs_params")
+    end
+
+    """
+        lrfs_params2_all(vpmout; out_pdf=joinpath(vpmout, "lrfs_all.pdf"), start=1, number=nothing, darkness=0.3, show_=false)
+
+    Runs `lrfs_params2` on every pulsar subdirectory in `vpmout` containing
+    `params.json`, saving `pulsar_lrfs_MP.pdf` / `pulsar_lrfs_IP.pdf` in each
+    pulsar directory and compiling all calculated LRFS plots into `lrfs_all.pdf`.
+    """
+    function lrfs_params2_all(vpmout; out_pdf=joinpath(vpmout, "lrfs_all.pdf"), start=1, number=nothing, darkness=0.3, show_=false)
+        return _lrfs_params_all_impl(vpmout, lrfs_params2; out_pdf=out_pdf, start=start,
+                                     number=number, darkness=darkness, show_=show_, fn_label="lrfs_params2")
     end
 
     """
@@ -1551,8 +1593,15 @@ data = Data.load_ascii(txt_file)
         #
         # 3. Uruchomienie LRFS z dlugoscia FFT pobrana z zaktualizowanego params.json:
          #lrfs_params(vpmout*"J1932+1059"; show_=true)
+        
+        
+         lrfs_params2(vpmout*"J0108-1431"; show_=true)
+         lrfs_params2(vpmout*"J0856-6137"; show_=true)
         # 4. Uruchomienie LRFS dla wszystkich pulsarow i zapis zbiorczego lrfs_all.pdf:
-         lrfs_params_all(vpmout)
+         
+        
+        #lrfs_params_all(vpmout)
+         #lrfs_params2_all(vpmout)
         # ----------------------------------------------------------------------
     end
 

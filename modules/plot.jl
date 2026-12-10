@@ -638,7 +638,7 @@ module Plot
         return nothing
     end
 
-    function lrfs_obsolete(data, outdir; start=1, number=nothing, cmap="viridis", bin_st=nothing, bin_end=nothing, darkness=0.5, name_mod="0", change_fftphase=true, show_=false, nfft=nothing, manual_nfft=nothing, p3=nothing, out_file=nothing, pdf_pages=nothing, page_title=nothing)
+    function lrfs_obsolete(data, outdir; start=1, number=nothing, cmap="viridis", bin_st=nothing, bin_end=nothing, darkness=0.5, name_mod="0", change_fftphase=true, show_=false, nfft=nothing, manual_nfft=nothing, p3=nothing, out_file=nothing, pdf_pages=nothing, page_title=nothing, local_fit::Bool=false, mask_zapped::Bool=false)
 
         num, bins = size(data)
         if number == nothing
@@ -648,7 +648,7 @@ module Plot
         if bin_end == nothing bin_end = bins end
         da = data[start:start+number-1,bin_st:bin_end]
         average = Tools.average_profile(da)
-        lrfs, intensity, freq, _, eff_nfft = Tools.lrfs(da; nfft=nfft, manual_nfft=manual_nfft)
+        lrfs, intensity, freq, _, eff_nfft = Tools.lrfs(da; nfft=nfft, manual_nfft=manual_nfft, mask_zapped=mask_zapped)
         println("\tUsing FFT length: $eff_nfft pulses")
 
         # Pulse longitude
@@ -684,8 +684,14 @@ module Plot
         # Gaussian fit for dominant peak
         pars = Float64[]
         errs = Float64[]
+        fit_fre = fre
         try
-            pars, errs = Tools.fit_gaussian(fre, inten; μ=freq[peak])
+            if local_fit
+                fit_mu = (!isnothing(p3) && Float64(p3) > 1.0) ? (1.0 / Float64(p3)) : freq[peak]
+                pars, errs, fit_fre = Tools.fit_gaussian_local(fre, inten; μ=fit_mu)
+            else
+                pars, errs = Tools.fit_gaussian(fre, inten; μ=freq[peak])
+            end
             fr = pars[2]
             frer = errs[2]
             println("\tFrequency (gaussian fit): $fr, P3: $(1/fr)")
@@ -738,7 +744,7 @@ module Plot
         minorticks_on()
         plot(inten, fre, c="grey")
         if !isempty(pars)
-            plot(Tools.gauss(fre, pars), fre, c="red", ls=":", lw=0.3)
+            plot(Tools.gauss(fit_fre, pars), fit_fre, c="red", ls=":", lw=0.3)
         end
         ylim(freq[1], freq[end])
         xticks([0.5, 1.0])

@@ -174,7 +174,7 @@ module Tools
         return max(min_nfft, current_nfft)
     end
 
-    function lrfs(data; nfft=nothing, manual_nfft=nothing)
+    function lrfs(data; nfft=nothing, manual_nfft=nothing, mask_zapped::Bool=false)
         N_pulses, N_bins = size(data)
         eff_nfft = if !isnothing(manual_nfft) && manual_nfft > 0
             manual_nfft
@@ -186,7 +186,20 @@ module Tools
 
         # Use eff_nfft: either truncate or take blocks
         actual_pulses = min(N_pulses, eff_nfft)
-        data_prep = data[1:actual_pulses, :] .- mean(data[1:actual_pulses, :], dims=1)
+        block = Float64.(data[1:actual_pulses, :])
+        data_prep = if mask_zapped
+            valid_rows = [any(!iszero, view(block, i, :)) for i in 1:actual_pulses]
+            if any(valid_rows) && !all(valid_rows)
+                prof_mean = mean(view(block, valid_rows, :), dims=1)
+                out = zeros(Float64, size(block))
+                out[valid_rows, :] .= view(block, valid_rows, :) .- prof_mean
+                out
+            else
+                block .- mean(block, dims=1)
+            end
+        else
+            block .- mean(block, dims=1)
+        end
         lrfs = collect(rfft(data_prep, 1))
         freq = fftfreq(actual_pulses; include_nyquist=true)
         intensity = vec(sum(abs.(lrfs), dims=2))
@@ -590,6 +603,66 @@ module Tools
         close()
         =#
         return p, err
+    end
+
+    """
+        fit_gaussian_local(xdata, ydata; μ, half_bins=nothing, center_tol_bins=4.0) -> (pars, err, x_win)
+
+    Fits a single Gaussian + baseline (`gauss`) in a local frequency window centered
+    near `μ`, using a narrow initial width (`1.5 * df`), local baseline/amplitude
+    estimates, and parameter bounds around `μ` so unrelated spectral power cannot
+    pull the fit away from the target peak.
+    """
+    function fit_gaussian_local(xdata, ydata; μ::Real,
+                                half_bins::Union{Int,Nothing}=nothing,
+                                center_tol_bins::Real=4.0)
+        n = length(xdata)
+        n >= 4 || error("Need at least 4 points for local Gaussian fit, got $n.")
+
+        center_idx = argmin(abs.(xdata .- μ))
+        hb = isnothing(half_bins) ? clamp(round(Int, 0.1 * n), 6, 16) : max(2, half_bins)
+        lo_idx = max(1, center_idx - hb)
+        hi_idx = min(n, center_idx + hb)
+        if hi_idx - lo_idx + 1 < 5
+            lo_idx = max(1, min(center_idx - 2, n - 4))
+            hi_idx = min(n, lo_idx + 4)
+        end
+
+        xw = collect(Float64, view(xdata, lo_idx:hi_idx))
+        yw = collect(Float64, view(ydata, lo_idx:hi_idx))
+        df = n >= 2 ? abs(Float64(xdata[2]) - Float64(xdata[1])) : 1.0
+        df = df > 0 ? df : 1.0
+
+        base0 = quantile(yw, 0.2)
+        pk_lo = max(1, center_idx - 2)
+        pk_hi = min(n, center_idx + 2)
+        local_max = maximum(view(ydata, pk_lo:pk_hi))
+        a0 = max(1e-4, local_max - base0)
+
+        μ0 = clamp(Float64(μ), xw[1], xw[end])
+        σ0 = clamp(1.5 * df, 0.5 * df, max(df, 0.4 * (xw[end] - xw[1])))
+
+        win_half = max(df, 0.5 * (xw[end] - xw[1]))
+        μ_tol = min(win_half, max(df, Float64(center_tol_bins) * df))
+
+        lower = [0.0, max(xw[1], μ0 - μ_tol), 0.5 * df, min(0.0, minimum(yw))]
+        upper = [max(2.0 * maximum(yw), 2.0), min(xw[end], μ0 + μ_tol), max(df, 0.5 * (xw[end] - xw[1])), max(maximum(yw), 1e-4)]
+        p0 = [
+            clamp(a0, lower[1], upper[1]),
+            clamp(μ0, lower[2], upper[2]),
+            clamp(σ0, lower[3], upper[3]),
+            clamp(base0, lower[4], upper[4]),
+        ]
+
+        fit = curve_fit(gauss, xw, yw, p0; lower=lower, upper=upper)
+        pars = coef(fit)
+        err = try
+            se = stderror(fit)
+            all(isfinite, se) ? se : fill(NaN, length(pars))
+        catch
+            fill(NaN, length(pars))
+        end
+        return pars, err, xw
     end
 
 
